@@ -1,0 +1,28 @@
+"""Open in FreeCAD via Macro > Macros and run in a new document.
+Official download: https://www.freecad.org/download/
+Example only. Default result: 100 x 60 x 4 mm plate, four 6 mm holes.
+"""
+import math
+import FreeCAD as App
+import Part
+
+length, width, thickness = 100, 60, 4
+edge, radius = 10, 3
+if not (thickness > 0 and edge > radius > 0 and
+        min(length, width) > 2 * (edge + radius)):
+    raise ValueError("Check plate dimensions and hole spacing")
+plate = Part.makeBox(length, width, thickness)
+for x in (edge, length - edge):
+    for y in (edge, width - edge):
+        tool = Part.makeCylinder(radius, thickness + 2, App.Vector(x, y, -1))
+        plate = plate.cut(tool)
+expected = thickness * (length * width - 4 * math.pi * radius**2)
+if not plate.isValid() or not math.isclose(plate.Volume, expected, rel_tol=1e-7):
+    raise RuntimeError("Plate geometry or volume check failed")
+doc = App.newDocument("MountingPlate")
+doc.addObject("Part::Feature", "Plate").Shape = plate
+doc.recompute()
+if App.GuiUp:
+    import FreeCADGui as Gui
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.activeDocument().activeView().fitAll()
