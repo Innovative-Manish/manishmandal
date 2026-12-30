@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360">
+<rect width="800" height="360" fill="#10273a" rx="14"/>
+<g font-family="sans-serif" fill="#edf6ff">
+<text x="40" y="48" font-size="23" font-weight="bold">Mounting plate · top view</text>
+<rect x="40" y="80" width="400" height="240" fill="#bedce8"/>
+<g fill="#10273a" stroke="#31708b" stroke-width="2">
+<circle cx="80" cy="120" r="12"/><circle cx="80" cy="280" r="12"/><circle cx="400" cy="120" r="12"/><circle cx="400" cy="280" r="12"/>
+</g>
+<g font-size="20"><text x="480" y="113" fill="#67e8ce">DEFAULT OUTPUT</text>
+<text x="480" y="158">100 × 60 × 4 mm</text><text x="480" y="198">4 × Ø6 mm through</text>
+<text x="480" y="238">80 × 40 mm spacing</text>
+<text x="480" y="278">10 mm edge to centre</text></g></g></svg>
