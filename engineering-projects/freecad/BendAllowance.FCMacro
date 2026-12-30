@@ -1,0 +1,22 @@
+"""Single bend allowance in mm. Edit inputs below and run via Macro > Macros.
+Angle is rotation from flat. Use a shop-calibrated K factor for production.
+Default example yields 4.398 mm. No document changes.
+"""
+import math
+
+def allowance(thickness, inside_radius, angle, k):
+    if not all(map(math.isfinite, (thickness, inside_radius, angle, k))):
+        raise ValueError("Inputs must be finite")
+    if not (thickness > 0 and inside_radius >= 0 and 0 <= angle <= 180 and 0 <= k <= 1):
+        raise ValueError("Check thickness, radius, bend angle and K factor")
+    return math.radians(angle) * (inside_radius + k * thickness)
+
+# Inputs in mm and degrees
+result = allowance(2.0, 2.0, 90, 0.40)
+message = f"Bend allowance = {result:.3f} mm"
+try:
+    import FreeCAD
+except ImportError:
+    print(message)
+else:
+    FreeCAD.Console.PrintMessage(message + "\n")
