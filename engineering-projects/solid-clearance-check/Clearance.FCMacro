@@ -1,0 +1,59 @@
+"""Measure the static clearance between two top-level solids in FreeCAD."""
+import math
+import FreeCAD as App
+
+MIN_GAP_MM = 2.0  # Example design target. Set this for your own application.
+LINEAR_EPS_MM = 1e-7
+VOLUME_EPS_MM3 = 1e-9
+
+
+def check_pair(left, right, minimum=MIN_GAP_MM):
+    """Return (status, gap_mm, common_volume_mm3) without changing the model."""
+    if not math.isfinite(minimum) or minimum < 0:
+        raise ValueError("Minimum gap must be finite and non-negative.")
+    solids = []
+    for shape in (left, right):
+        if (shape is None or shape.isNull() or not shape.isValid()
+                or len(shape.Solids) != 1
+                or shape.ShapeType not in ("Compound", "Solid")):
+            raise ValueError("Each object must contain one valid solid.")
+        solid = shape.Solids[0]
+        if solid.Volume <= VOLUME_EPS_MM3:
+            raise ValueError("Solid is too small or has invalid orientation.")
+        solids.append(solid)
+
+    a, b = solids
+    # A distance alone cannot distinguish contact from material overlap.
+    common = a.common(b)
+    if common.isNull() or not common.isValid():
+        raise RuntimeError("Boolean intersection failed. Inspect the shapes.")
+    volume = sum(abs(s.Volume) for s in common.Solids)
+    if volume > VOLUME_EPS_MM3:
+        return "INTERFERENCE", 0.0, volume
+    gap = a.distToShape(b)[0]
+    if not math.isfinite(gap) or gap < 0:
+        raise RuntimeError("Could not establish a valid distance.")
+    if gap <= LINEAR_EPS_MM:
+        return "CONTACT", gap, volume
+    status = "BELOW TARGET" if gap + LINEAR_EPS_MM < minimum else "PASS"
+    return status, gap, volume
+
+
+def report(objects, minimum=MIN_GAP_MM):
+    if len(objects) != 2 or objects[0] == objects[1]:
+        raise ValueError("Select two different objects in the model tree.")
+    for obj in objects:
+        if not obj.isDerivedFrom("Part::Feature") or obj.getParentGeoFeatureGroup():
+            raise ValueError("Use top-level Part features or bodies, not nested features or links.")
+    a, b = objects
+    status, gap, volume = check_pair(a.Shape, b.Shape, minimum)
+    return (f"{a.Label} vs {b.Label} | {status} | gap {gap:.7g} mm | "
+            f"target {minimum:.7g} mm | overlap {volume:.7g} mm^3")
+
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    try:
+        App.Console.PrintMessage(report(Gui.Selection.getSelection()) + "\n")
+    except Exception as error:
+        App.Console.PrintError(f"Clearance check stopped: {error}\n")
