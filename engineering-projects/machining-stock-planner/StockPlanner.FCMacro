@@ -1,0 +1,119 @@
+"""Choose a rectangular machining blank for one solid. Edit the inputs below."""
+from itertools import permutations
+from math import isclose, isfinite, prod
+
+import FreeCAD as App
+
+# Synthetic inventory. Each entry gives an ID and the three edge lengths in mm.
+BLANKS = (
+    ("S1", (80, 40, 12)),
+    ("S2", (45, 85, 15)),
+    ("S3", (90, 50, 20)),
+)
+PER_FACE_MM = (2.0, 2.0, 1.0)  # per face along part X, Y, Z
+ALLOW_AXIS_SWAPS = True
+DENSITY_G_CM3 = 2.70  # example only, same material for part and blank
+
+
+def triple(values, label, allow_zero=False):
+    """Read exactly three finite lengths."""
+    if isinstance(values, (str, bytes)):
+        raise ValueError(f"{label} must contain three numbers.")
+    values = tuple(values)
+    if len(values) != 3 or any(
+        not isfinite(n) or n < 0 or (not allow_zero and n == 0)
+        for n in values
+    ):
+        raise ValueError(f"Check the three dimensions for {label}.")
+    return values
+
+
+def dimensions(shape):
+    """Measure an exact solid in its current axes, including cuts in net volume."""
+    if (shape is None or shape.isNull() or not shape.isValid()
+            or shape.ShapeType not in ("Solid", "Compound")
+            or len(shape.Solids) != 1):
+        raise ValueError("Choose one valid solid.")
+    solid = shape
+    while solid.ShapeType == "Compound":
+        children = solid.childShapes()
+        if len(children) != 1:
+            raise ValueError("Remove extra geometry from the compound.")
+        solid = children[0]
+    if solid.ShapeType != "Solid":
+        raise ValueError("Expected a single solid.")
+    if not solid.isClosed() or not isfinite(solid.Volume) or solid.Volume <= 0:
+        raise ValueError("The solid must be closed with positive volume.")
+    bounds = solid.optimalBoundingBox(False, False)
+    size = triple((bounds.XLength, bounds.YLength, bounds.ZLength), "part")
+    return size, solid.Volume
+
+
+def plan(shape, blanks=BLANKS, per_face=PER_FACE_MM,
+         swaps=ALLOW_AXIS_SWAPS, density=DENSITY_G_CM3):
+    """Return dimensions and the smallest fitting blank, or None for no fit."""
+    if not isfinite(density) or density <= 0:
+        raise ValueError("Density must be positive and finite.")
+    part, net = dimensions(shape)
+    extra = triple(per_face, "per-face allowances", allow_zero=True)
+    required = tuple(d + 2 * a for d, a in zip(part, extra))
+    result = dict(part=part, required=required, blank=None,
+                  net_mm3=net, part_g=net * density / 1000)
+    seen = set()
+    best_volume = float("inf")
+    for name, size in blanks:
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            raise ValueError("Use unique, non-empty blank IDs.")
+        seen.add(name)
+        size = triple(size, name)
+        volume = prod(size)
+        if not isfinite(volume) or volume <= 0:
+            raise ValueError(f"Invalid blank volume for {name}.")
+        if volume >= best_volume:
+            continue
+        for oriented in permutations(size) if swaps else (size,):
+            # Compare before rounding. Never accept an undersized blank.
+            if all(have >= need for have, need in zip(oriented, required)):
+                best_volume = volume
+                # Avoid reporting trace waste from floating-point volume integration.
+                used = volume if isclose(net, volume, rel_tol=1e-12) else net
+                if used > volume:
+                    raise ValueError("Part volume exceeds the bounding blank.")
+                result.update(blank=name, oriented=oriented,
+                              stock_g=volume * density / 1000,
+                              removed_g=(volume - used) * density / 1000,
+                              yield_pct=100 * (used / volume))
+                break
+    return result
+
+
+def size_text(values):
+    return " × ".join(f"{n:.9g}" for n in values) + " mm"
+
+
+def report(objects):
+    if len(objects) != 1:
+        raise ValueError("Select one top-level solid in the model tree.")
+    obj = objects[0]
+    if not obj.isDerivedFrom("Part::Feature") or obj.getParentGeoFeatureGroup():
+        raise ValueError("Use a top-level Part feature or body.")
+    r = plan(obj.Shape)
+    lines = [f"{obj.Label} | part XYZ {size_text(r['part'])}",
+             f"Required XYZ {size_text(r['required'])}"]
+    if r["blank"] is None:
+        lines.append("NO FIT | No listed blank meets all three dimensions.")
+    else:
+        lines.extend([
+            f"Blank {r['blank']} | align to XYZ {size_text(r['oriented'])}",
+            f"Stock {r['stock_g']:.2f} g | part {r['part_g']:.2f} g | "
+            f"removed {r['removed_g']:.2f} g | yield {r['yield_pct']:.2f}%"
+        ])
+    return "\n".join(lines)
+
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    try:
+        App.Console.PrintMessage(report(Gui.Selection.getSelection()) + "\n")
+    except Exception as exc:
+        App.Console.PrintError(f"Stock planner stopped: {exc}\n")
