@@ -1,0 +1,84 @@
+"""Read-only draft screening for the planar faces of one FreeCAD solid."""
+from collections import Counter
+from math import asin, degrees, hypot, isfinite
+
+import FreeCAD as App
+import Part
+
+# Set the travel direction of ONE mould half in document coordinates.
+PULL = (0, 0, 1)
+MIN_DRAFT_DEG = 1.0  # Illustrative target, not a material specification.
+EPS_DEG = 1e-7
+
+
+def unit_vector(direction):
+    if isinstance(direction, (str, bytes)):
+        raise ValueError("Use a numeric XYZ vector.")
+    xyz = tuple(direction)
+    if len(xyz) != 3 or not all(isfinite(v) for v in xyz):
+        raise ValueError("Supply three finite direction components.")
+    length = hypot(*xyz)
+    if length == 0 or not isfinite(length):
+        raise ValueError("Supply a nonzero pull vector of finite length.")
+    return App.Vector(*(v / length for v in xyz))
+
+
+def audit(shape, direction=PULL, target=MIN_DRAFT_DEG):
+    """Return (face name, signed degrees or None, category, area in mm²) rows."""
+    if not isfinite(target) or not EPS_DEG < target <= 90:
+        raise ValueError("Target must be greater than 1e-7 and at most 90 degrees.")
+    axis = unit_vector(direction)
+    if shape is None or shape.isNull() or not shape.isValid():
+        raise ValueError("Select valid solid geometry.")
+    solid = shape
+    while solid.ShapeType == "Compound" and len(solid.childShapes()) == 1:
+        solid = solid.childShapes()[0]
+    if solid.ShapeType != "Solid" or not solid.isClosed() or solid.Volume <= 0:
+        raise ValueError("Expected one closed, positively oriented solid.")
+
+    rows = []
+    for index, face in enumerate(shape.Faces, 1):
+        label = f"Face{index}"
+        if not isinstance(face.Surface, Part.Plane):
+            rows.append((label, None, "SKIPPED", face.Area))
+            continue
+        # normalAt respects face orientation. The normal is constant on a plane.
+        normal = face.normalAt(0, 0)
+        angle = degrees(asin(max(-1.0, min(1.0, normal.dot(axis)))))
+        if abs(angle) <= EPS_DEG:
+            angle, state = 0.0, "ZERO"
+        elif angle < 0:
+            state = "OPPOSITE"
+        elif angle + EPS_DEG < target:
+            state = "LOW"
+        else:
+            state = "MEETS"
+        rows.append((label, angle, state, face.Area))
+    return rows
+
+
+def report(objects, direction=PULL, target=MIN_DRAFT_DEG):
+    if len(objects) != 1:
+        raise ValueError("Select one object in the model tree.")
+    obj = objects[0]
+    if not obj.isDerivedFrom("Part::Feature") or obj.getParentGeoFeatureGroup():
+        raise ValueError("Select a top-level Part feature or body.")
+    rows = audit(obj.Shape, direction, target)
+    counts = Counter(row[2] for row in rows)
+    lines = [f"{obj.Label} | pull {direction} | minimum {target:g} deg",
+             " | ".join(f"{key} {counts[key]}" for key in
+                        ("ZERO", "LOW", "OPPOSITE", "MEETS", "SKIPPED")),
+             "Face         Draft (deg)    Category      Area (mm^2)"]
+    for name, angle, state, area in rows:
+        value = "n/a" if angle is None else f"{angle:+.7f}"
+        lines.append(f"{name:<10} {value:>13}    {state:<10} {area:>13.3f}")
+    lines.append("OPPOSITE indicates direction only. Check skipped faces and tooling access separately.")
+    return "\n".join(lines)
+
+
+if App.GuiUp:
+    import FreeCADGui as Gui
+    try:
+        App.Console.PrintMessage(report(Gui.Selection.getSelection()) + "\n")
+    except Exception as error:
+        App.Console.PrintError(f"Draft audit stopped: {error}\n")
